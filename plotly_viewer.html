@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Quantify Run Viewer</title>
+    <script src="https://cdn.jsdelivr.net/npm/vue@3/dist/vue.global.prod.js"></script>
+    <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            margin: 20px;
+            background-color: #f5f5f5;
+        }
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            background-color: white;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+        .input-group {
+            margin-bottom: 20px;
+        }
+        .input-group label {
+            display: block;
+            margin-bottom: 5px;
+            font-weight: bold;
+        }
+        .input-group input {
+            width: 100%;
+            padding: 8px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            font-size: 16px;
+        }
+        .button-group {
+            margin-bottom: 20px;
+        }
+        button {
+            background-color: #007bff;
+            color: white;
+            padding: 10px 20px;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 16px;
+            margin-right: 10px;
+        }
+        button:hover {
+            background-color: #0056b3;
+        }
+        button:disabled {
+            background-color: #ccc;
+            cursor: not-allowed;
+        }
+        .loading {
+            text-align: center;
+            padding: 20px;
+            color: #666;
+        }
+        .error {
+            color: red;
+            background-color: #ffe6e6;
+            padding: 10px;
+            border-radius: 4px;
+            margin-bottom: 20px;
+        }
+        .plot-container {
+            width: 100%;
+            height: 600px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+        }
+    </style>
+</head>
+<body>
+    <div id="app" class="container">
+        <h1>Quantify Run Viewer</h1>
+
+        <div class="input-group">
+            <label for="experimentId">Experiment ID:</label>
+            <input
+                id="experimentId"
+                v-model="experimentId"
+                type="text"
+                placeholder="输入实验ID"
+            >
+        </div>
+
+        <div class="input-group">
+            <label for="runId">Run ID:</label>
+            <input
+                id="runId"
+                v-model="runId"
+                type="text"
+                placeholder="输入运行ID"
+            >
+        </div>
+
+        <div class="button-group">
+            <button
+                @click="loadFigure"
+                :disabled="loading || !experimentId || !runId"
+            >
+                {{ loading ? '加载中...' : '加载图表' }}
+            </button>
+            <button @click="clearFigure">
+                清除图表
+            </button>
+        </div>
+
+        <div v-if="error" class="error">
+            {{ error }}
+        </div>
+
+        <div v-if="loading" class="loading">
+            正在加载图表...
+        </div>
+
+        <div class="plot-container" id="plot-container">
+            <div v-if="loading" class="loading">
+                正在渲染图表...
+            </div>
+            <div v-else-if="!figureData" class="loading">
+                请点击"加载图表"按钮来查看数据
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const { createApp } = Vue;
+
+        createApp({
+            data() {
+                return {
+                    experimentId: '',
+                    runId: '',
+                    figureData: null,
+                    loading: false,
+                    error: null
+                }
+            },
+            watch: {
+                figureData(newVal, oldVal) {
+                    if (oldVal && !newVal) {
+                        // 数据被清除时，清理Plotly图表
+                        try {
+                            Plotly.purge('plot-container');
+                        } catch (e) {
+                            // 忽略清除错误
+                        }
+                    }
+                }
+            },
+            methods: {
+                async loadFigure() {
+                    if (!this.experimentId || !this.runId) {
+                        this.error = '请输入实验ID和运行ID';
+                        return;
+                    }
+
+                    this.loading = true;
+                    this.error = null;
+                    this.figureData = null;
+
+                    try {
+                        const response = await fetch(`/v1/experiments/${this.experimentId}/runs/${this.runId}/base_figure`);
+                        if (!response.ok) {
+                            throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+                        }
+
+                        const data = await response.json();
+
+                        if (data.error) {
+                            throw new Error(data.error);
+                        }
+
+                        if (data.figures) {
+                            this.figureData = JSON.parse(data.figures)[0];
+                            this.$nextTick(() => {
+                                // 确保DOM元素存在后再渲染
+                                const container = document.getElementById('plot-container');
+                                if (container) {
+                                    Plotly.newPlot('plot-container', this.figureData.data, this.figureData.layout, {
+                                        responsive: true
+                                    });
+                                }
+                            });
+                        } else {
+                            throw new Error('未找到图表数据');
+                        }
+
+                    } catch (err) {
+                        this.error = err.message;
+                        console.error('加载图表失败:', err);
+                    } finally {
+                        this.loading = false;
+                    }
+                },
+
+                clearFigure() {
+                    this.figureData = null;
+                    this.error = null;
+                    // 清除Plotly图表
+                    try {
+                        Plotly.purge('plot-container');
+                    } catch (e) {
+                        // 忽略清除错误
+                    }
+                }
+            }
+        }).mount('#app');
+    </script>
+</body>
+</html>
